@@ -1,0 +1,886 @@
+# VFX260-01_202620_EspirituSera_Scatter_v11.py
+# A4: TreeScatter
+# By: Sera Espiritu
+# Created: 6 March, 2026
+# Updated: 10 March, 2026
+# This script:
+# - cleans up any initial scene
+# - creates shaders
+# - generates a randomly uneven plane
+# - generates spider lilies with randomized aspects (slight color variation, petal curve, whether it's one or two flowers, etc.)
+# - generates swords with randomized aspects (for tall/wide they are, how reflective they are, etc.)
+# - generates grass with randomized aspects (bend amount, rotation)
+# - scatters everything along randomly generated vertices on the plane
+#================================================================================================================================
+
+# =======================
+# initialization
+# =======================
+import maya.cmds as cmds
+import random as rndm
+
+#=======================================
+# file paths and constants
+#=======================================
+PFX = "SE_" # change prefix to your preference
+IN_PATH = r"E:\PROGRAMMING\A4" # IN_PATH and HDRI_FILE are only used by setup_environment
+HDRI_FILE = "\Materials\qwantani_moonrise_puresky_4k.exr" 
+SCATTERED_GROUP = f"{PFX}plants_master_GRP" 
+
+MIN_SCALE = 0.6 # scale for flowers
+MAX_SCALE = 1.2
+SWORD_MIN_SCALE = 2.0  # swords are notably larger than flowers
+SWORD_MAX_SCALE = 3.5
+
+#===============================
+# scatter settings
+#===============================
+PLANE_SIZE = 75         # width and depth of the ground plane in units
+NUM_PLANTS = 35         # number of plants to scatter randomly across the plane
+NUM_SWORDS = 20         # number of swords to scatter across the plane
+PLANE_SUBDIVISIONS = 35 # higher value = more vertices = more detailed terrain unevenness
+
+# ====================================
+# terrain settings
+# ====================================
+TERRAIN_MAX_HEIGHT = 0.6   # maximum vertex displacement height (increase for more hills)
+TERRAIN_SMOOTH_PASSES = 3  # number of smoothing passes (higher = gentler rolling hills, lower = spikier)
+
+# ====================================
+# grass settings
+# ====================================
+NUM_GRASS_CLUMPS   = 1000  # mumber of clumps to scatter across the plane
+BLADES_PER_CLUMP   = 6     # blades of grass per clump (increase for denser clumps)
+GRASS_MIN_SCALE    = 0.4   # minimum uniform scale applied to each clump
+GRASS_MAX_SCALE    = 1.1   # maximum uniform scale applied to each clump
+GRASS_BLADE_MIN_H  = 0.6   # minimum blade height before clump scaling
+GRASS_BLADE_MAX_H  = 1.4   # maximum blade height before clump scaling
+GRASS_SPREAD       = 0.4   # XZ spread radius of blades within a clump (in units)
+
+
+# ======================================================================
+# clean up your scene!!
+# ======================================================================
+
+def clean_history_and_transforms(obj):
+    
+    cmds.select(obj, replace=True)
+    cmds.delete(ch=True) 
+    cmds.makeIdentity(apply=True, t=1, r=1, s=1, n=0)
+    cmds.select(clear=True)
+
+
+def scatter_cleanup_all():
+    """
+    deletes all objects and shaders with the defined PREFIX that was set before
+    -
+    this ensures the scene is clean before a new run
+    """
+    if cmds.objExists(f"{PFX}*"):
+        cmds.delete(f"{PFX}*")
+
+
+# ======================================================================
+# shader creation (for the flowers)
+# ======================================================================
+
+def make_holographic_light_shader(obj_name, color_rgb, emission_val, shader_type):
+    """
+    creates and assigns a holographic glass (aiStandardSurface) material 
+    with randomized thin film properties
+    
+    """
+    
+    shader = cmds.shadingNode("aiStandardSurface", n=f"{obj_name}_{shader_type}Shd", asShader=True)
+    cmds.select(obj_name, replace=True)
+    cmds.hyperShade(assign=shader)
+    
+    # Base Glass Setup (High Specular, Full Transmission)
+    cmds.setAttr(shader + ".base", 0)                      
+    cmds.setAttr(shader + ".specular", 1)                  
+    cmds.setAttr(shader + ".specularRoughness", 0.1)      
+    cmds.setAttr(shader + ".transmission", 1)              
+    cmds.setAttr(shader + ".specularIOR", 1.5)                      
+    cmds.setAttr(shader + ".thinWalled", 0)                
+    cmds.setAttr(shader + ".transmissionDispersion", 1.471)
+
+    # Holographic/Emission Effect
+    cmds.setAttr(shader + ".thinFilmThickness", rndm.uniform(300.0, 400.0)) # this is your range of randomness for how thin/thick shader is
+    cmds.setAttr(shader + ".thinFilmIOR", 3)            
+    cmds.setAttr(shader + ".transmissionColor", 1, 1 , 1, type="double3")
+    cmds.setAttr(shader + ".emission", emission_val)
+    cmds.setAttr(shader + ".emissionColor", color_rgb[0], color_rgb[1], color_rgb[2], type="double3")
+    cmds.setAttr(shader + ".specularAnisotropy", 0.300)
+
+
+# ======================================================================
+# spider lily geometry creation
+# ======================================================================
+
+def make_petal(name, tilt=70):
+    
+    petal_length = rndm.uniform(1.0, 1.6) #the range of these three variables can be changed based on user preference
+    recurve      = rndm.uniform(0.6, 1.1)
+    width_max    = rndm.uniform(0.40, 0.60)  
+
+    petal = cmds.polyPlane(
+        n=name,
+        w=width_max, h=petal_length,
+        sx=3, sy=12, #if you change this, you need  to change the "cols" and "rows" variables to match
+        ax=(0, 0, 1)
+    )[0]
+    clean_history_and_transforms(petal)
+
+    cols = 4   # sx=3 -> 4 columns
+    rows = 13  # sy=12 -> 13 rows
+
+    for row in range(rows):
+        t = row / float(rows - 1)
+
+        # width
+        if t < 0.3:
+            w = t / 0.3
+        else:
+            w = 1.0 - ((t - 0.3) / 0.7)
+        w = max(w, 0.02)
+
+        # arc
+        arc_z = petal_length * (0.55 * (t / 0.4) if t < 0.4 else
+                                0.55 - recurve * ((t - 0.4) / 0.6) ** 1.5)
+
+        flare_y = petal_length * 0.18 * (t * (1.0 - t) * 4.0)
+
+        row_verts = [f"{petal}.vtx[{row * cols + c}]" for c in range(cols)]
+        cmds.scale(w, 1, 1, row_verts, r=False, p=(0, 0, 0))
+        cmds.move(0, flare_y, arc_z, row_verts, r=True)
+
+    # rippled edges
+    for row in range(rows):
+        ripple = rndm.uniform(-0.008, 0.008)
+        cmds.move(0, 0, ripple,  f"{petal}.vtx[{row * cols + 0}]", r=True)
+        cmds.move(0, 0, -ripple, f"{petal}.vtx[{row * cols + 3}]", r=True)
+
+    cmds.move(0, -(petal_length * 0.5), 0,
+              f"{petal}.scalePivot", f"{petal}.rotatePivot", r=True)
+
+    cmds.rotate(tilt, 0, 0, petal, r=True)
+    cmds.rotate(0, 0, rndm.uniform(-6, 6), petal, r=True)
+
+    clean_history_and_transforms(petal)
+    return petal
+
+
+def make_leaf(name):
+    """
+    makes a leaf and applies randomized size
+    """
+    leaf = make_petal(name)
+    leaf_scale_factor = rndm.uniform(0.3, 0.7)
+    cmds.scale(leaf_scale_factor, leaf_scale_factor, leaf_scale_factor, leaf)
+    return leaf
+
+
+def make_flower_Centre(plant_name, flower_index):
+    """
+    spider lily stamens: 6 filaments arching upward and outward
+    """
+    center_base_name = f"{plant_name}_flower_{flower_index:02d}_centre"
+    stamens = []
+
+    for i in range(6):
+        stamen_name = f"{center_base_name}_stamen_{i+1:02d}"
+
+        filament_length = rndm.uniform(2.0, 2.8)
+        bend_amount     = rndm.uniform(45, 55)  # degrees of upward bend - this range can be changed based on user preference
+
+        # filament centred at origin (default polyCylinder position)
+        filament = cmds.polyCylinder(
+            n=f"{stamen_name}_filament",
+            r=0.009, h=filament_length,
+            subdivisionsAxis=5, subdivisionsHeight=12,
+            roundCap=False
+        )[0]
+        clean_history_and_transforms(filament)
+
+        # anther sits at the top of the centred filament
+        anther_r = rndm.uniform(0.025, 0.045)
+        anther = cmds.polySphere(
+            n=f"{stamen_name}_anther",
+            r=anther_r,
+            subdivisionsAxis=6, subdivisionsHeight=4
+        )[0]
+        cmds.move(0, filament_length * 0.5, 0, anther, a=True)
+        cmds.scale(0.4, 1.8, 0.4, anther)
+        clean_history_and_transforms(anther)
+
+        stamen_grp = cmds.group(filament, anther, n=stamen_name)
+
+        # set the pivot to the base of the filament so rotation fans from centre
+        cmds.move(0, -(filament_length * 0.5), 0,
+                  f"{stamen_grp}.scalePivot", f"{stamen_grp}.rotatePivot", r=True)
+
+        # fan out and tilt away from centre — pivot is now at the base
+        cmds.rotate(60, i * 60.0, 0, stamen_grp, a=True)
+        clean_history_and_transforms(stamen_grp)
+
+        # bend AFTER freeze so curvature is in the correct world orientation
+        bend_node, bend_handle = cmds.nonLinear(stamen_grp, type='bend',
+                                                curvature=bend_amount,
+                                                lowBound=-1, highBound=1)
+        cmds.rotate(0, 0, 90, bend_handle, r=True)
+        cmds.delete(stamen_grp, ch=True)
+        if cmds.objExists(bend_handle):
+            cmds.delete(bend_handle)
+
+        clean_history_and_transforms(stamen_grp)
+        stamens.append(stamen_grp)
+
+    flower_center_grp = cmds.group(stamens, n=f"{center_base_name}_GRP")
+    center_color = [1, rndm.uniform(0.1, 0.35), 0]
+    make_holographic_light_shader(flower_center_grp, center_color, emission_val=0.6, shader_type="Center")
+
+    return flower_center_grp
+
+
+def make_single_flower(plant_name, flower_index):
+    """
+    Creates one complete spider lily with two instances of petals:
+    - outer petals 
+    - inner petals (rotated 30 degrees so it doesn't collide with outer petals)
+    - another whole set of petals so that it's flipped upside down
+    - center stamens
+    """
+    flower_base_name = f"{plant_name}_flower_{flower_index:02d}"
+    petal_color = [1, rndm.uniform(0.0, 0.05), 0]
+    all_petals = []
+
+    # outer petals
+    outer_01 = make_petal(f"{flower_base_name}_outer_petal_01", tilt=55)
+    all_petals.append(outer_01)
+    for i in range(2, 7):
+        dup = cmds.duplicate(outer_01, n=f"{flower_base_name}_outer_petal_{i:02d}")[0]
+        cmds.rotate(0, (i - 1) * 60.0, 0, dup, absolute=True)
+        all_petals.append(dup)
+
+    # inner petals - slightly shorter
+    inner_01 = make_petal(f"{flower_base_name}_inner_petal_01", tilt=80)
+    cmds.rotate(0, 30, 0, inner_01, r=True)   # offset 30 deg between outer petals
+    cmds.scale(0.85, 0.85, 0.85, inner_01)    # slightly smaller - this  can be changed
+    all_petals.append(inner_01)
+    for i in range(2, 7):
+        dup = cmds.duplicate(inner_01, n=f"{flower_base_name}_inner_petal_{i:02d}")[0]
+        cmds.rotate(0, (i - 1) * 60.0, 0, dup, absolute=True)
+        all_petals.append(dup)
+
+    flower_petalset_grp = cmds.group(all_petals, n=f"{flower_base_name}_petalset_GRP")
+    make_holographic_light_shader(flower_petalset_grp, petal_color, emission_val=0.5, shader_type="Petal")
+
+    # flipped petalset
+    inverted_grp = cmds.duplicate(flower_petalset_grp, n=f"{flower_base_name}_inverted_GRP")[0]
+    cmds.rotate(180, 0, 0, inverted_grp, r=True)   # flip upside down
+    # Re-centre after flip: get the bounding box and push down so base sits at Y=0
+    bbox = cmds.exactWorldBoundingBox(inverted_grp)
+    cmds.move(0, -bbox[4] * 0.85, 0, inverted_grp, r=True)
+    cmds.rotate(0, 30, 0, inverted_grp, r=True)    # offset so they sit between upright petals
+    cmds.scale(0.7, 0.7, 0.7, inverted_grp)        # slightly smaller so they don't overlap exactly
+
+    # stamens
+    flower_center_grp = make_flower_Centre(plant_name, flower_index)
+
+    flower_grp = cmds.group(flower_center_grp, flower_petalset_grp, inverted_grp, n=f"{flower_base_name}_GRP")
+    return flower_grp
+
+
+def make_stems_and_leaves(plant_name):
+    
+    # stem Color (varied green hues)
+    stem_color = [0, rndm.uniform(0.4, 1.0), rndm.uniform(0.0, 0.3)] 
+
+    # stems
+    stem_01 = cmds.polyCylinder(n=f"{plant_name}_stem_01", h=3.380, r=0.030, subdivisionsHeight=37, )[0]
+    cmds.move(0, -2.746746, 0, stem_01)
+    
+    # stem curve range - can be changed based on preference
+    random_curvature = rndm.uniform(3.0, 8.0)
+    
+    bend_handle = f"{plant_name}_bend_handle"
+    cmds.nonLinear(stem_01, type='bend', curvature=random_curvature, lowBound=0, highBound=3.380, n=bend_handle)
+    
+    # delete history
+    cmds.delete(stem_01, ch=True)
+    if cmds.objExists(bend_handle):
+        cmds.delete(bend_handle)
+    
+    stem_02 = cmds.duplicate(stem_01, n=f"{plant_name}_stem_02")[0]
+    cmds.move(-0.241901, -0.60475, 0, stem_02, r=1)
+    cmds.rotate (0, -172.829, 13.534027, stem_02, r=1)
+    cmds.scale(1, 0.644444, 1, stem_02)
+    
+    # leaves
+    leaf_names = []
+    leaf_01 = make_leaf(f"{plant_name}_leaf_01")
+    cmds.move(0.014746, -1.669633, 0, leaf_01, r=1)
+    cmds.rotate(47.060754, -95.691792, 178, leaf_01)
+    cmds.scale(0.54469, 1, 1, leaf_01)
+    leaf_names.append(leaf_01)
+    
+    leaf_02 = cmds.duplicate(leaf_01, n=f"{plant_name}_leaf_02")[0]
+    cmds.move(0.029081,-1.308307,0, leaf_02, r=1)
+    cmds.rotate(38.221, -32.878, -186.477, leaf_02)
+    leaf_names.append(leaf_02)
+    
+    leaf_03 = cmds.duplicate(leaf_01, n=f"{plant_name}_leaf_03")[0]
+    cmds.move(-0.113,-3.051,0,leaf_03, a=True)
+    cmds.rotate(83.886, -229.371, -137.297,leaf_03, a=True)
+    leaf_names.append(leaf_03)
+    
+    leaf_04 = cmds.duplicate(leaf_01, n=f"{plant_name}_leaf_04")[0]
+    cmds.move()
+    cmds.rotate (-152.169, 26.038, -25.327, leaf_04, a=True)
+    leaf_names.append(leaf_04)
+    
+    
+    # group and shade
+    stem_leaves_grp = cmds.group(leaf_names, n=f"{plant_name}_leaves_GRP")
+    final_grp = cmds.group(stem_leaves_grp, stem_01, stem_02, n=f"{plant_name}_stem_and_leaves_GRP")
+    make_holographic_light_shader(final_grp, stem_color, emission_val=0.3, shader_type="Stem")
+
+    return final_grp
+
+
+def create_single_plant(plant_index):
+    """
+    creates one randomized spider lily
+    """
+    
+    plant_name = f"{PFX}plant_{plant_index:03d}" 
+    created_parts = []
+    
+    # this randomizes whether each plant is a double or single flower
+    is_double = rndm.choice([True, False]) 
+
+    # stem and leaves
+    stem_and_leaves_grp = make_stems_and_leaves(plant_name)
+    created_parts.append(stem_and_leaves_grp)
+
+    # flower 1
+    flower_01_grp = make_single_flower(plant_name, 1) 
+    created_parts.append(flower_01_grp)
+    
+    # conditional flower 2
+    if is_double:
+        flower_02_grp = make_single_flower(plant_name, 2)
+        
+        # apply transforms for the smaller second flower 
+        cmds.move(-1.075571, -1.683464, 0.2555, flower_02_grp)
+        cmds.rotate(31.191213, 8.884911, 51.940291, flower_02_grp)
+        cmds.scale(0.644401, 0.644401, 0.644401, flower_02_grp)
+        
+        created_parts.append(flower_02_grp)
+
+    # group the plants
+    final_plant_grp = cmds.group(created_parts, n=plant_name)
+    
+    # set pivot to the bottom for scattering (Local relative move)
+    cmds.move (-0.070, -1.937307, 0.05115, f"{plant_name}.scalePivot", f"{plant_name}.rotatePivot", r=1)
+    # Correct base position relative to pivot
+    cmds.move (0, 4.255, 0, final_plant_grp, r=1) 
+    
+    # clean up the final group's history/transforms before scattering (so they all move as one without any trouble)
+    clean_history_and_transforms(final_plant_grp)
+    
+    return final_plant_grp
+
+
+# =======================================================================
+# swords!!!!!!!!!!
+# =======================================================================
+
+def make_metal_shader(obj_name):
+    """
+    creates and assigns a highly reflective polished metal aiStandardSurface shader
+    -
+    randomizes base color slightly between cool silver and warm steel tones
+    """
+    shader = cmds.shadingNode("aiStandardSurface", n=f"{obj_name}_MetalShd", asShader=True)
+    cmds.select(obj_name, replace=True)
+    cmds.hyperShade(assign=shader)
+
+    # slight tint variation between cool silver and warm steel
+    tint = rndm.uniform(0.75, 0.95)
+    tint_r = tint + rndm.uniform(-0.05, 0.05)
+    tint_g = tint + rndm.uniform(-0.05, 0.05)
+    tint_b = tint + rndm.uniform(-0.02, 0.08)
+
+    cmds.setAttr(shader + ".base", 1)
+    cmds.setAttr(shader + ".baseColor", tint_r, tint_g, tint_b, type="double3")
+    cmds.setAttr(shader + ".metalness", 1.0)
+
+    #=================================
+    cmds.setAttr(shader + ".specularRoughness", rndm.uniform(0.02, 0.12)) # roughness — this range affects how refletive the swords are
+    cmds.setAttr(shader + ".specular", 1.0)
+    cmds.setAttr(shader + ".specularIOR", 2.5)
+    cmds.setAttr(shader + ".emission", 0)
+
+
+def make_sword(sword_name):
+    """
+    - creates a simple sword
+    - applies randomization to the sword similar to the flowers (height, width, etc.)
+    """
+
+    parts = []
+
+    # random aspects - the ranges can be altered based on user preference
+    blade_height  = rndm.uniform(2.5, 4.5)
+    blade_width   = rndm.uniform(0.12, 0.55)
+    blade_depth   = rndm.uniform(0.03, 0.07)
+
+    # blade
+    blade = cmds.polyCube(
+        n=f"{sword_name}_blade",
+        w=blade_width, h=blade_height, d=blade_depth,
+        sx=1, sy=6, sz=1
+    )[0]
+    # taper the blade to a point by scaling upper vertex rows progressively
+    vtx_count = cmds.polyEvaluate(blade, vertex=True)
+    rows = 7  # sy=6 gives 7 rows of vertices
+    for row in range(rows):
+        t = row / float(rows - 1)  # 0 at base, 1 at tip
+        taper = 1.0 - (t * t)      # quadratic taper
+        row_verts = [f"{blade}.vtx[{v}]" for v in range(row * 2, row * 2 + 2)]
+        cmds.scale(taper, 1, 1, row_verts, r=False, p=(0, 0, 0))
+    #==============================================
+    grip_height  = rndm.uniform(0.5, 0.9)
+    pommel_r     = rndm.uniform(0.07, 0.13)
+    guard_width  = rndm.uniform(0.6, 1.0)
+    guard_height = rndm.uniform(0.07, 0.14)
+
+    pommel_centre_y = pommel_r
+    grip_base_y     = pommel_r * 2
+    grip_centre_y   = grip_base_y + grip_height * 0.5
+    guard_base_y    = grip_base_y + grip_height
+    guard_centre_y  = guard_base_y + guard_height * 0.5
+    blade_base_y    = guard_base_y + guard_height
+    blade_centre_y  = blade_base_y + blade_height * 0.5
+
+    cmds.move(0, blade_centre_y, 0, blade)
+    clean_history_and_transforms(blade)
+    parts.append(blade)
+
+    # crossgaurd
+    guard = cmds.polyCube(
+        n=f"{sword_name}_guard",
+        w=guard_width, h=guard_height, d=blade_depth * 2.5
+    )[0]
+    cmds.move(0, guard_centre_y, 0, guard)
+    clean_history_and_transforms(guard)
+    parts.append(guard)
+
+    # grip
+    grip = cmds.polyCylinder(
+        n=f"{sword_name}_grip",
+        r=0.045, h=grip_height,
+        subdivisionsAxis=10, subdivisionsHeight=1
+    )[0]
+    cmds.move(0, grip_centre_y, 0, grip)
+    clean_history_and_transforms(grip)
+    parts.append(grip)
+
+    # pommel
+    pommel = cmds.polySphere(
+        n=f"{sword_name}_pommel",
+        r=pommel_r,
+        subdivisionsAxis=10, subdivisionsHeight=8
+    )[0]
+    cmds.move(0, pommel_centre_y, 0, pommel)
+    clean_history_and_transforms(pommel)
+    parts.append(pommel)
+
+    # group and shader
+    sword_grp = cmds.group(parts, n=sword_name)
+    make_metal_shader(sword_grp)
+
+    return sword_grp
+
+
+def create_single_sword(sword_index):
+    """
+    creates one complete sword with randomized proportions (ready for scattering)
+    - 
+    mirrors the same pattern as create_single_plant
+    """
+    sword_name = f"{PFX}sword_{sword_index:03d}"
+
+    sword_grp = make_sword(sword_name)
+
+    # sits at ground level — and the hilt sticks up above it
+    bbox = cmds.exactWorldBoundingBox(sword_grp)
+    # Place pivot one third of the way up from the blade tip so after the
+    # 180 flip, roughly the bottom third of the blade is buried in the ground
+    sword_total_height = bbox[4] - bbox[1]
+    blade_tip_y = bbox[4] - (sword_total_height * 0.33)
+    cmds.move(0, blade_tip_y, 0, f"{sword_grp}.scalePivot", f"{sword_grp}.rotatePivot", a=True)
+
+    clean_history_and_transforms(sword_grp)
+    return sword_grp
+
+
+def scatter_swords_tool():
+    """
+    randomly scatters swords on the ground plane,
+    using the same randomization approach as scatter_flowers_tool
+    -
+    swords are planted upright with a randomized lean and Y rotation
+    """
+    scatter_points = generate_random_points_on_plane(NUM_SWORDS, PLANE_SIZE)
+
+    sword_master_group = cmds.group(empty=True, n=f"{PFX}swords_master_GRP")
+
+    print(f"Scattering {NUM_SWORDS} swords across a {PLANE_SIZE} x {PLANE_SIZE} unit plane...")
+
+    for idx, (x, y, z) in enumerate(scatter_points, start=1):
+        sword_group_name = create_single_sword(idx)
+
+        # scale (larger than flowers)
+        scl_y = rndm.uniform(SWORD_MIN_SCALE, SWORD_MAX_SCALE)
+        scl_z = rndm.uniform(0.8, 1.1)
+        cmds.scale(1, scl_y, scl_z, sword_group_name)
+
+        # flip 180 so blade points down into the ground, hilt sticks up.
+        # -
+        # pivot is at the blade tip, so after the flip the tip sits at Y=0.
+        cmds.rotate(180, 0, 0, sword_group_name, a=True)
+
+        # Y rotation (range can be changed if you want swords to face in a general direction)
+        rot_y = rndm.uniform(0, 359)
+        cmds.rotate(0, rot_y, 0, sword_group_name, r=True)
+
+        # slight lean (X/Z tilt) — to show swords stuck in ground at odd angles
+        lean_x = rndm.uniform(-25, 25)
+        lean_z = rndm.uniform(-25, 25)
+        cmds.rotate(lean_x, 0, lean_z, sword_group_name, r=True)
+
+        # scatter position
+        cmds.xform(sword_group_name, ws=True, piv=(x, y, z))
+        cmds.xform(sword_group_name, ws=True, t=(x, y, z))
+
+        cmds.parent(sword_group_name, sword_master_group)
+
+    cmds.select(sword_master_group)
+    print("sword scattering complete!")
+
+
+# =======================================================================
+# uneven plane creation and random point selection
+# =======================================================================
+
+def create_scatter_plane():
+    """
+    creates a flat ground plane sized to PLANE_SIZE, then displaces each
+    vertex by a random Y amount to mimic hilly terrain
+    --------------------------------------------------------------
+    the unevenness is re-randomized every time the script runs
+    """
+    plane = cmds.polyPlane(
+        n=f"{PFX}ground_plane",
+        w=PLANE_SIZE,
+        h=PLANE_SIZE,
+        sx=PLANE_SUBDIVISIONS,
+        sy=PLANE_SUBDIVISIONS
+    )[0]
+    cmds.move(0, 0, 0, plane, a=True)
+
+    # --- randomize vertex heights ---
+    # get the total vertex count from the plane shape
+    vertex_count = cmds.polyEvaluate(plane, vertex=True)
+
+    # first pass: assign a fully random Y displacement to every vertex
+    # --------------------------------------------------------------
+    # this creates a noisy, spiky base that we then smooth out
+    for i in range(vertex_count):
+        y_offset = rndm.uniform(-TERRAIN_MAX_HEIGHT, TERRAIN_MAX_HEIGHT)
+        cmds.move(0, y_offset, 0, f"{plane}.vtx[{i}]", relative=True)
+
+    # smoothing passes: average each vertex's height with its neighbours
+    # each pass makes the terrain progressively smoother
+    # - more passes = softer hills; fewer passes = sharper, spikier ground
+    for _ in range(TERRAIN_SMOOTH_PASSES):
+        # Query all vertex positions up front so smoothing reads the
+        # pre-pass values rather than already-smoothed ones mid-loop
+        positions = [
+            cmds.xform(f"{plane}.vtx[{i}]", q=True, ws=True, t=True)
+            for i in range(vertex_count)
+        ]
+        for i in range(vertex_count):
+            # polyListComponentConversion finds edge-connected neighbours
+            raw = cmds.polyListComponentConversion(
+                f"{plane}.vtx[{i}]",
+                fromVertex=True,
+                toVertex=True
+            )
+            if not raw:
+                continue
+            # filterExpand flattens compressed ranges into individual components
+            expanded = cmds.filterExpand(raw, selectionMask=31) or []
+            neighbour_indices = []
+            for comp in expanded:
+                n_idx = int(comp.split('[')[1].rstrip(']'))
+                if n_idx != i and n_idx < vertex_count:
+                    neighbour_indices.append(n_idx)
+            neighbour_ys = [positions[n][1] for n in neighbour_indices]
+            if neighbour_ys:
+                avg_y = (positions[i][1] + sum(neighbour_ys)) / (1 + len(neighbour_ys))
+                cmds.move(0, avg_y, 0, f"{plane}.vtx[{i}]", absolute=True, worldSpace=True)
+
+    clean_history_and_transforms(plane)
+
+    print(f"Ground plane '{plane}' created ({PLANE_SIZE} x {PLANE_SIZE} units, "
+          f"{vertex_count} verts displaced, {TERRAIN_SMOOTH_PASSES} smooth passes).")
+    return plane
+
+
+def generate_random_points_on_plane(count, plane_size):
+    """
+    generates a list of random (x, 0, z) world positions within a square plane
+
+    """
+    half = plane_size / 2.0
+    points = []
+    for _ in range(count):
+        x = rndm.uniform(-half, half)
+        z = rndm.uniform(-half, half)
+        points.append((x, 0.0, z))
+    return points
+
+
+# =======================================================================
+# scatter!!!!!!!!!!
+# =======================================================================
+
+def scatter_flowers_tool():
+    """
+    scatters one plant per position — no manual vertex selection needed
+    """
+
+    # generate random scatter positions
+    scatter_points = generate_random_points_on_plane(NUM_PLANTS, PLANE_SIZE)
+
+    # create the master group
+    master_group = cmds.group(empty=True, n=SCATTERED_GROUP)
+    
+    print(f"scattering {NUM_PLANTS} plants across a {PLANE_SIZE} x {PLANE_SIZE} unit plane...")
+   
+    for idx, (x, y, z) in enumerate(scatter_points, start=1):
+        # create a single plant
+        plant_group_name = create_single_plant(idx)
+        
+        # apply random scale
+        scl_y = rndm.uniform(MIN_SCALE, MAX_SCALE)
+        scl_z = rndm.uniform(0.8, 1.1)
+        cmds.scale(1, scl_y, scl_z, plant_group_name)
+
+        # apply random Y rotation
+        rot_y = rndm.uniform(0, 359)
+        cmds.rotate(0, rot_y, 0, plant_group_name, a=True)
+        
+        # align pivot and translation to the random scatter position
+        cmds.xform(plant_group_name, ws=True, piv=(x, y, z))
+        cmds.xform(plant_group_name, ws=True, t=(x, y, z))
+
+        # parent to master group
+        cmds.parent(plant_group_name, master_group)
+        
+    cmds.select(master_group)
+    print("scattering complete!!")
+
+
+# ======================================================================
+# grass!!!!!!!!
+# ======================================================================
+
+def make_grass_blade(name):
+    
+    blade_height = rndm.uniform(GRASS_BLADE_MIN_H, GRASS_BLADE_MAX_H)
+    blade_width  = rndm.uniform(0.04, 0.10)   # fairly narrow — can be changed
+
+    blade = cmds.polyPlane(
+        n=name,
+        w=blade_width, h=blade_height,
+        sx=1, sy=6,           # 1 column, 6 row divisions for smooth bend
+        ax=(0, 0, 1)          # faces toward camera by default (rotated per blade later)
+    )[0]
+    clean_history_and_transforms(blade)
+
+    # taper progressively narrow each row toward the tip
+    rows = 7  # sy=6 → 7 rows
+    cols = 2  # sx=1 → 2 columns
+    for row in range(rows):
+        t = row / float(rows - 1)       # 0 at base, 1 at tip
+        taper = 1.0 - (t ** 1.5)        # slightly concave taper — change exponent for sharper/softer tip
+        taper = max(taper, 0.01)
+        row_verts = [f"{blade}.vtx[{row * cols + c}]" for c in range(cols)]
+        cmds.scale(taper, 1, 1, row_verts, r=False, p=(0, 0, 0))
+
+    # move pivot to base so bending and rotation originate from ground level
+    cmds.move(0, -(blade_height * 0.5), 0,
+              f"{blade}.scalePivot", f"{blade}.rotatePivot", r=True)
+
+    # nonLinear bend — gives the blade a natural droop/curve
+    # bend amount and direction
+    bend_amount = rndm.uniform(15, 50)    # higher = more drooping; range can be changed
+    bend_node, bend_handle = cmds.nonLinear(blade, type='bend',
+                                            curvature=bend_amount,
+                                            lowBound=-1, highBound=1)
+    # rotate the bend handle so the blade curves sideways rather than forward
+    cmds.rotate(0, rndm.uniform(0, 360), 0, bend_handle, a=True)
+    cmds.delete(blade, ch=True)
+    if cmds.objExists(bend_handle):
+        cmds.delete(bend_handle)
+
+    # slight random lean away from straight-up
+    cmds.rotate(rndm.uniform(-12, 12), 0, rndm.uniform(-12, 12), blade, r=True)
+
+    clean_history_and_transforms(blade)
+    return blade
+
+
+def create_single_grass_clump(clump_index):
+    
+    clump_name = f"{PFX}grass_{clump_index:03d}"
+    blades = []
+
+    for b in range(BLADES_PER_CLUMP):
+        blade_name = f"{clump_name}_blade_{b+1:02d}"
+        blade = make_grass_blade(blade_name)
+
+        # fan blades out from clump centre
+        offset_angle = (b / float(BLADES_PER_CLUMP)) * 360.0 + rndm.uniform(-15, 15)
+        offset_r     = rndm.uniform(0.0, GRASS_SPREAD)
+        import math
+        ox = math.cos(math.radians(offset_angle)) * offset_r
+        oz = math.sin(math.radians(offset_angle)) * offset_r
+        cmds.move(ox, 0, oz, blade, r=True)
+
+        # each blade faces a unique direction
+        cmds.rotate(0, rndm.uniform(0, 359), 0, blade, r=True)
+
+        blades.append(blade)
+
+    clump_grp = cmds.group(blades, n=clump_name)
+
+    # holographic grass shader — cool green tint with soft emission
+    # Random Aspect: hue shifts between blue-green and yellow-green
+    grass_color = [
+        rndm.uniform(0.0, 0.15),   # very low red
+        rndm.uniform(0.6, 1.0),    # dominant green
+        rndm.uniform(0.1, 0.45)    # touches of blue/teal
+    ]
+    make_holographic_light_shader(clump_grp, grass_color, emission_val=0.2, shader_type="Grass")
+
+    # pivot at base for clean placement on the ground plane
+    bbox = cmds.exactWorldBoundingBox(clump_grp)
+    cmds.move(0, -bbox[1], 0,
+              f"{clump_grp}.scalePivot", f"{clump_grp}.rotatePivot", r=True)
+    cmds.move(0, -bbox[1], 0, clump_grp, r=True)
+
+    clean_history_and_transforms(clump_grp)
+    return clump_grp
+
+
+def scatter_grass_tool():
+    """
+    randomly scatters grass clumps across the ground plane
+    -
+    mirrors the same pattern as scatter_flowers_tool and scatter_swords_tool
+    """
+    scatter_points = generate_random_points_on_plane(NUM_GRASS_CLUMPS, PLANE_SIZE)
+
+    grass_master_group = cmds.group(empty=True, n=f"{PFX}grass_master_GRP")
+
+    print(f"scattering {NUM_GRASS_CLUMPS} grass clumps across a {PLANE_SIZE} x {PLANE_SIZE} unit plane...")
+
+    for idx, (x, y, z) in enumerate(scatter_points, start=1):
+        clump_grp = create_single_grass_clump(idx)
+
+        # uniform scale variation per clump
+        scl = rndm.uniform(GRASS_MIN_SCALE, GRASS_MAX_SCALE)
+        cmds.scale(scl, scl, scl, clump_grp)
+
+        # random Y rotation so clumps don't all align the same way
+        rot_y = rndm.uniform(0, 359)
+        cmds.rotate(0, rot_y, 0, clump_grp, a=True)
+
+        # place at scatter position
+        cmds.xform(clump_grp, ws=True, piv=(x, y, z))
+        cmds.xform(clump_grp, ws=True, t=(x, y, z))
+
+        cmds.parent(clump_grp, grass_master_group)
+
+    cmds.select(grass_master_group)
+    print("grass scattering complete!")
+
+
+def setup_environment():
+    """
+    main controller for setting up the camera and lighting rig (HDRI)
+    """
+    
+    def make_hdri():
+        """
+        creates and sets up an Arnold SkyDome light with the HDRI file we set at the top
+        """
+        hdri_file = IN_PATH + HDRI_FILE
+        
+        skydome_shape = cmds.shadingNode('aiSkyDomeLight', asLight=True, name=f"{PFX}skyDomeLightShape")
+        skydome = cmds.rename(skydome_shape, f"{PFX}skyDomeLight")
+        
+        cmds.setAttr(skydome + ".intensity", 0.2)
+        
+        # image node set up
+        image_node = cmds.shadingNode('aiImage', asTexture=True, name=f"{PFX}hdriImage")
+        cmds.setAttr(f"{image_node}.filename", hdri_file, type="string")
+        cmds.setAttr(f"{image_node}.cs", "Raw", type="string")
+        
+        cmds.connectAttr(f"{image_node}.outColor", f"{skydome}.color")
+       
+    def setup_camera():
+        """
+        sets up perspective camera for final shot
+        """
+        cmds.setAttr("persp.focalLength", 35)
+        cmds.camera("persp", edit=True, position=(38.019, 5, 40.197), rotation=(5, 44.800, 0))
+
+    make_hdri()
+    setup_camera()
+
+# ======================================================================
+# execute. everything.
+# ======================================================================
+
+def main():
+    """
+    executes all modeling, lighting, and environment functions
+    """
+    
+    # SCENE SETUP & CLEANUP
+    scatter_cleanup_all()
+    cmds.grid(toggle=False)
+    
+    # CREATE GROUND PLANE
+    create_scatter_plane()
+
+    # SCATTER PLANTS
+    scatter_flowers_tool()
+
+    # SCATTER SWORDS
+    scatter_swords_tool()
+
+    # SCATTER GRASS
+    scatter_grass_tool()
+
+    # ENVIRONMENT SETUP
+    setup_environment()
+    
+
+main() # UNLIMITED BLADE WORKS
