@@ -33,9 +33,9 @@ The flowers and grass are emissive and cast warm light onto the swords, which us
 
 ## Usage
 
-1. Copy `[script_name].py` into your Maya scripts folder, or open it in the Script Editor.
+1. Copy `LilliesAndSwords.py` into your Maya scripts folder, or open it in the Script Editor.
 
-2. Adjust the settings and generate. Run it again to regenerate with new random values.
+3. Adjust the settings and generate. Run it again to regenerate with new random values.
 
 ## What I learned
 
